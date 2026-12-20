@@ -1,0 +1,40 @@
+name: Build album list
+
+# Lancement manuel uniquement : reconstruit data/albums.csv (5000 albums les plus
+# collectionnés sur Discogs). Ne touche pas à data/published.csv.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Nombre d'albums"
+        default: "5000"
+
+permissions:
+  contents: write
+
+concurrency: daily-carousel
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Fetch most collected albums
+        env:
+          DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
+        run: python build_albums.py --limit "${{ inputs.limit }}"
+
+      - name: Save list
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/albums.csv
+          git diff --cached --quiet || git commit -m "Liste des albums mise à jour"
+          git push

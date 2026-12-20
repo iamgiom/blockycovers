@@ -12,7 +12,7 @@ on:
         default: false
 
 permissions:
-  contents: write             # pour enregistrer posts/ et data/history.json
+  contents: write             # pour enregistrer posts/ et data/published.csv
 
 concurrency: daily-carousel
 
@@ -32,14 +32,14 @@ jobs:
         id: generate
         env:
           DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
-        run: python run_daily.py
+        run: python run_daily.py prepare
 
-      - name: Save slides and history
+      - name: Save slides
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add posts data/history.json
-          git diff --cached --quiet || git commit -m "Carousel du $(date -u +%F)"
+          git add posts
+          git diff --cached --quiet || git commit -m "Slides : ${{ steps.generate.outputs.post_dir }}"
           git push
 
       - name: Publish to Instagram
@@ -48,3 +48,11 @@ jobs:
           INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
           MEDIA_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
         run: python instagram.py "${{ steps.generate.outputs.post_dir }}"
+
+      - name: Record as published
+        if: github.event_name == 'schedule' || inputs.publish
+        run: |
+          python run_daily.py record "${{ steps.generate.outputs.post_dir }}"
+          git add data/published.csv
+          git diff --cached --quiet || git commit -m "Publié : ${{ steps.generate.outputs.post_dir }}"
+          git push
