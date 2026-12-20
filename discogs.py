@@ -46,38 +46,49 @@ def top_masters(limit=5000, per_page=100, max_pages=100):
 
     Retourne une liste de dicts {rank, master_id, artist, title, year, have}.
     Les compilations multi-artistes (« Various ») sont écartées.
+    Le tri de Discogs est approximatif (son index de recherche n'est pas toujours à
+    jour) : on récupère un peu plus d'albums que demandé, on vérifie la tendance
+    globale, puis on retrie nous-mêmes par nombre de collectionneurs.
     """
-    albums, seen, previous_have = [], set(), None
+    target = int(limit * 1.1) + 100
+    albums, seen, page_medians = [], set(), []
     for page in range(1, max_pages + 1):
         data = _get(f"{API}/database/search", type="master", format="Album",
                     sort="have", sort_order="desc", per_page=per_page, page=page).json()
         results = data.get("results", [])
         if not results:
             break
+        haves = sorted((r.get("community") or {}).get("have", 0) for r in results)
+        page_medians.append(haves[len(haves) // 2])
         for r in results:
-            have = (r.get("community") or {}).get("have", 0)
-            # Contrôle : si l'API ignorait le tri, les chiffres ne décroîtraient pas.
-            if previous_have is not None and have > previous_have * 1.05 + 50:
-                raise DiscogsError(
-                    "Le classement renvoyé par Discogs n'est pas trié par nombre de "
-                    f"collectionneurs (page {page}). Le tri « Most collected » n'est "
-                    "peut-être pas disponible via l'API.")
-            previous_have = have
             master_id = r.get("master_id") or r.get("id")
             artist, _, title = (r.get("title") or "").partition(" - ")
             artist = clean_artist(artist)
             if not title or master_id in seen or artist.lower() == "various":
                 continue
             seen.add(master_id)
-            albums.append({"rank": len(albums) + 1, "master_id": master_id,
-                           "artist": artist, "title": title.strip(),
-                           "year": r.get("year") or "", "have": have})
-            if len(albums) >= limit:
-                return albums
+            albums.append({"master_id": master_id, "artist": artist, "title": title.strip(),
+                           "year": r.get("year") or "",
+                           "have": (r.get("community") or {}).get("have", 0)})
+        if len(albums) >= target:
+            break
         pages = (data.get("pagination") or {}).get("pages", page)
         if page >= pages:
             break
         time.sleep(1.1)                     # reste sous 60 requêtes par minute
+
+    # Contrôle : si l'API ignorait le tri, la première page ne dominerait pas la dernière.
+    if len(page_medians) >= 3 and page_medians[0] < 2 * page_medians[-1]:
+        raise DiscogsError(
+            "Le classement renvoyé par Discogs ne semble pas trié par nombre de "
+            f"collectionneurs (médianes par page : {page_medians}).")
+    print("Collectionneurs (médiane par page) : "
+          + ", ".join(str(m) for m in page_medians[:: max(1, len(page_medians) // 10)]))
+
+    albums.sort(key=lambda a: a["have"], reverse=True)
+    albums = albums[:limit]
+    for i, a in enumerate(albums, 1):
+        a["rank"] = i
     return albums
 
 
