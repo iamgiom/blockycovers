@@ -1,9 +1,12 @@
 name: Daily carousel
 
 on:
-  # EN PAUSE : retirer les deux « # » ci-dessous pour relancer la publication quotidienne.
-  # schedule:
-  #   - cron: "23 16 * * *"   # tous les jours à 16h23 UTC (17h23 à Paris en hiver)
+  schedule:
+    # Tous les jours à 15h15, heure de Paris. GitHub ne compte qu'en UTC : deux
+    # déclenchements sont prévus, et l'étape « Check time » ne garde que celui qui
+    # tombe à 15h15 à Paris (13h15 UTC en été, 14h15 UTC en hiver).
+    - cron: "15 13 * * *"
+    - cron: "15 14 * * *"
   workflow_dispatch:          # bouton « Run workflow » pour lancer à la main
     inputs:
       publish:
@@ -20,21 +23,42 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Check time
+        id: check
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          python3 - <<'PY'
+          import datetime, os, zoneinfo
+          go = True
+          if os.environ.get("CRON"):
+              summer = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Paris")).utcoffset().total_seconds() == 7200
+              go = os.environ["CRON"] == ("15 13 * * *" if summer else "15 14 * * *")
+              print("Créneau de 15h15 à Paris" if go else "Pas le bon créneau (heure d'été / d'hiver) : rien à faire.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"go={'true' if go else 'false'}\n")
+          PY
+
       - uses: actions/checkout@v4
+        if: steps.check.outputs.go == 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.go == 'true'
         with:
           python-version: "3.12"
 
-      - run: pip install -r requirements.txt
+      - if: steps.check.outputs.go == 'true'
+        run: pip install -r requirements.txt
 
       - name: Generate carousel
         id: generate
+        if: steps.check.outputs.go == 'true'
         env:
           DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
-        run: python run_daily.py prepare
+        run: python run_daily.py prepare ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
 
       - name: Save slides
+        if: steps.generate.outputs.post_dir != ''
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -43,14 +67,14 @@ jobs:
           git push
 
       - name: Publish to Instagram
-        if: github.event_name == 'schedule' || inputs.publish
+        if: steps.generate.outputs.post_dir != '' && (github.event_name == 'schedule' || inputs.publish)
         env:
           INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
           MEDIA_BASE_URL: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}
         run: python instagram.py "${{ steps.generate.outputs.post_dir }}"
 
       - name: Record as published
-        if: github.event_name == 'schedule' || inputs.publish
+        if: steps.generate.outputs.post_dir != '' && (github.event_name == 'schedule' || inputs.publish)
         run: |
           python run_daily.py record "${{ steps.generate.outputs.post_dir }}"
           git add data/published.csv

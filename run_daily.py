@@ -54,8 +54,12 @@ def caption(number, day):
     return f"#{number:04d} · {day.strftime('%d.%m.%Y')}"
 
 
-def prepare(image=None, albums_path=ALBUMS):
+def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
     albums, published = read_csv(albums_path), read_csv(PUBLISHED)
+    if skip_if_done and any(p["date"] == datetime.datetime.now(TZ).date().isoformat()
+                            for p in published):
+        print("Un post a déjà été publié aujourd'hui : rien à faire.")
+        return 0
     candidates = pick_album(albums, published)
     if not candidates:
         print("Plus aucun album à publier : relance build_albums.py ou agrandis la liste.")
@@ -123,11 +127,13 @@ def main():
     pp = sub.add_parser("prepare")
     pp.add_argument("--image", help="image locale : saute Discogs (test hors ligne)")
     pp.add_argument("--albums", default=ALBUMS, help=argparse.SUPPRESS)
+    pp.add_argument("--skip-if-done", action="store_true",
+                    help="ne rien faire si un post a déjà été publié aujourd'hui")
     pr = sub.add_parser("record")
     pr.add_argument("post_dir")
     a = p.parse_args()
     if a.cmd == "prepare":
-        return prepare(a.image, a.albums)
+        return prepare(a.image, a.albums, a.skip_if_done)
     return record(a.post_dir)
 
 

@@ -24,9 +24,11 @@ la date : `#0001 · 20.12.2026`.
 ## Les workflows (onglet Actions)
 
 - **Build album list** : à lancer à la main pour (re)construire la liste.
-- **Daily carousel** : le post du jour. En lancement manuel, il ne publie que si
-  la case « Publier sur Instagram » est cochée. La planification quotidienne
-  est en pause : voir le haut de `.github/workflows/daily.yml`.
+- **Daily carousel** : le post du jour, publié automatiquement chaque jour à
+  15h15 (heure de Paris, été comme hiver ; GitHub peut prendre quelques minutes
+  de retard). Un seul post par jour au maximum. En lancement manuel, il ne
+  publie que si la case « Publier sur Instagram » est cochée.
+  Pour mettre en pause : onglet Actions > Daily carousel > « ... » > Disable workflow.
 
 ## Secrets (Settings > Secrets and variables > Actions)
 
