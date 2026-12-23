@@ -1,4 +1,5 @@
-number,date,master_id,artist,title,year
-1,2026-12-20,18580,Sublime,40oz. To Freedom,1992
-2,2026-12-21,152326,David Gray,White Ladder,1998
-3,2026-12-22,57707,Venom,Black Metal,1982
+number,date,format,master_id,artist,title,year
+1,2026-12-20,carousel,18580,Sublime,40oz. To Freedom,1992
+2,2026-12-21,carousel,152326,David Gray,White Ladder,1998
+3,2026-12-22,carousel,57707,Venom,Black Metal,1982
+4,2026-12-23,carousel,24583,Nazareth,Rampant,1974
