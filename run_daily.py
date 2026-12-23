@@ -2,6 +2,7 @@
 """Post quotidien de Blocky Covers.
 
     python3 run_daily.py prepare                  # tire un album, génère slides et légende
+    python3 run_daily.py prepare --format reel    # idem, mais en vidéo Reel
     python3 run_daily.py prepare --image x.jpg    # test hors ligne, sans Discogs
     python3 run_daily.py record posts/2026-12-20_45678  # note le post comme publié
 
@@ -20,12 +21,14 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 import pixel_carousel
+import reel
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ALBUMS = os.path.join(HERE, "data", "albums.csv")        # les 5000 albums (build_albums.py)
 PUBLISHED = os.path.join(HERE, "data", "published.csv")  # journal des posts publiés
 OUTPUT = os.path.join(HERE, "posts")                     # un dossier par date
-PUBLISHED_FIELDS = ["number", "date", "master_id", "artist", "title", "year"]
+PUBLISHED_FIELDS = ["number", "date", "format", "master_id", "artist", "title", "year"]
+FORMATS = ("carousel", "reel")
 TZ = ZoneInfo("Europe/Paris")
 
 
@@ -53,6 +56,18 @@ def pick_album(albums, published, rng=random):
 HASHTAGS = "#guessthealbum #albumcover #vinyl #musicquiz #pixelart"
 
 
+def post_format(row):
+    return row.get("format") or "carousel"      # les premières lignes n'avaient pas ce champ
+
+
+def reel_caption(number, day):
+    """Légende du Reel : numéro et date, appel au commentaire, hashtags."""
+    return "\n".join([f"Reel #{number:04d} · {day.strftime('%d.%m.%Y')}",
+                      "Pause the moment you know it 👀 Drop the album in the comments, "
+                      "answer at the end.",
+                      HASHTAGS])
+
+
 def caption(number, day, genre="", year="", label=""):
     """Légende : numéro et date, accroche, indices (du plus vague au plus précis), hashtags."""
     lines = [f"#{number:04d} · {day.strftime('%d.%m.%Y')}",
@@ -64,11 +79,12 @@ def caption(number, day, genre="", year="", label=""):
     return "\n".join(lines)
 
 
-def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
+def prepare(image=None, albums_path=ALBUMS, skip_if_done=False, fmt="carousel"):
     albums, published = read_csv(albums_path), read_csv(PUBLISHED)
-    if skip_if_done and any(p["date"] == datetime.datetime.now(TZ).date().isoformat()
+    today_iso = datetime.datetime.now(TZ).date().isoformat()
+    if skip_if_done and any(p["date"] == today_iso and post_format(p) == fmt
                             for p in published):
-        print("Un post a déjà été publié aujourd'hui : rien à faire.")
+        print(f"Un {fmt} a déjà été publié aujourd'hui : rien à faire.")
         return 0
     candidates = pick_album(albums, published)
     if not candidates:
@@ -76,7 +92,7 @@ def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
         return 1
 
     today = datetime.datetime.now(TZ).date()
-    number = len(published) + 1
+    number = sum(1 for p in published if post_format(p) == fmt) + 1   # un compteur par format
 
     album, cover, info = None, None, {}
     for candidate in candidates[:5]:                # pochette absente : on en tire un autre
@@ -97,12 +113,20 @@ def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
         return 1
 
     # Un dossier par post (date + album) : jamais réécrit, donc pas de vieille image en cache.
-    outdir = os.path.join(OUTPUT, f"{today.isoformat()}_{album['master_id']}")
-    slides = pixel_carousel.build(cover, outdir)
+    suffix = "_reel" if fmt == "reel" else ""
+    outdir = os.path.join(OUTPUT, f"{today.isoformat()}_{album['master_id']}{suffix}")
+    os.makedirs(outdir, exist_ok=True)
+    if fmt == "reel":
+        reel.build(cover, os.path.join(outdir, "reel.mp4"))
+        text, made = reel_caption(number, today), "1 vidéo"
+    else:
+        made = f"{len(pixel_carousel.build(cover, outdir))} slides"
+        text = caption(number, today, info.get("genre", ""),
+                       info.get("year") or album.get("year", ""), info.get("label", ""))
     with open(os.path.join(outdir, "caption.txt"), "w", encoding="utf-8") as f:
-        f.write(caption(number, today, info.get("genre", ""),
-                        info.get("year") or album.get("year", ""), info.get("label", "")) + "\n")
-    meta = {"number": number, "date": today.isoformat(), "master_id": album["master_id"],
+        f.write(text + "\n")
+    meta = {"number": number, "date": today.isoformat(), "format": fmt,
+            "master_id": album["master_id"],
             "artist": album["artist"], "title": album["title"],
             "year": info.get("year") or album.get("year", ""),
             "genre": info.get("genre", ""), "label": info.get("label", "")}
@@ -113,8 +137,8 @@ def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
     if gh_out:
         with open(gh_out, "a", encoding="utf-8") as f:
             f.write(f"post_dir={os.path.relpath(outdir, HERE)}\n")
-    print(f"#{number:04d} {today} : {album['artist']} - {album['title']} "
-          f"({len(slides)} slides) -> {outdir}")
+    print(f"{fmt} #{number:04d} {today} : {album['artist']} - {album['title']} "
+          f"({made}) -> {outdir}")
     return 0
 
 
@@ -125,13 +149,15 @@ def record(post_dir):
     if any(p["master_id"] == str(meta["master_id"]) for p in published):
         print(f"Déjà noté : {meta['artist']} - {meta['title']}")
         return 0
-    new_file = not os.path.exists(PUBLISHED)
-    with open(PUBLISHED, "a", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=PUBLISHED_FIELDS)
-        if new_file:
-            w.writeheader()
-        w.writerow({k: meta.get(k, "") for k in PUBLISHED_FIELDS})
-    print(f"Noté comme publié : #{meta['number']:04d} {meta['artist']} - {meta['title']}")
+    rows = [{**p, "format": post_format(p)} for p in published]   # ajoute la colonne si besoin
+    rows.append({k: meta.get(k, "") for k in PUBLISHED_FIELDS})
+    rows[-1]["format"] = meta.get("format", "carousel")
+    with open(PUBLISHED, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=PUBLISHED_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    print(f"Noté comme publié : {rows[-1]['format']} #{meta['number']:04d} "
+          f"{meta['artist']} - {meta['title']}")
     return 0
 
 
@@ -142,12 +168,13 @@ def main():
     pp.add_argument("--image", help="image locale : saute Discogs (test hors ligne)")
     pp.add_argument("--albums", default=ALBUMS, help=argparse.SUPPRESS)
     pp.add_argument("--skip-if-done", action="store_true",
-                    help="ne rien faire si un post a déjà été publié aujourd'hui")
+                    help="ne rien faire si ce format a déjà été publié aujourd'hui")
+    pp.add_argument("--format", choices=FORMATS, default="carousel")
     pr = sub.add_parser("record")
     pr.add_argument("post_dir")
     a = p.parse_args()
     if a.cmd == "prepare":
-        return prepare(a.image, a.albums, a.skip_if_done)
+        return prepare(a.image, a.albums, a.skip_if_done, a.format)
     return record(a.post_dir)
 
 

@@ -1,0 +1,88 @@
+name: Daily reel
+
+on:
+  schedule:
+    # Tous les jours à 19h07, heure de Paris. GitHub ne compte qu'en UTC : deux
+    # déclenchements sont prévus, et l'étape « Check time » ne garde que celui qui
+    # tombe à 19h07 à Paris (17h07 UTC en été, 18h07 UTC en hiver).
+    - cron: "7 17 * * *"
+    - cron: "7 18 * * *"
+  workflow_dispatch:          # bouton « Run workflow » pour lancer à la main
+    inputs:
+      publish:
+        description: "Publier sur Instagram"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write             # pour enregistrer posts/ et data/published.csv
+
+concurrency: daily-reel      # groupe distinct du carrousel : les deux ne s'annulent jamais
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check time
+        id: check
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          python3 - <<'PY'
+          import datetime, os, zoneinfo
+          go = True
+          if os.environ.get("CRON"):
+              summer = datetime.datetime.now(zoneinfo.ZoneInfo("Europe/Paris")).utcoffset().total_seconds() == 7200
+              go = os.environ["CRON"] == ("7 17 * * *" if summer else "7 18 * * *")
+              print("Créneau de 19h07 à Paris" if go else "Pas le bon créneau (heure d'été / d'hiver) : rien à faire.")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"go={'true' if go else 'false'}\n")
+          PY
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.go == 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.go == 'true'
+        with:
+          python-version: "3.12"
+
+      - if: steps.check.outputs.go == 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -r requirements.txt
+
+      - name: Generate reel
+        id: generate
+        if: steps.check.outputs.go == 'true'
+        env:
+          DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
+        run: python run_daily.py prepare --format reel ${{ github.event_name == 'schedule' && '--skip-if-done' || '' }}
+
+      - name: Save video
+        if: steps.generate.outputs.post_dir != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posts
+          git diff --cached --quiet || git commit -m "Reel : ${{ steps.generate.outputs.post_dir }}"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q && break; sleep 5; done
+
+      - name: Publish to Instagram
+        if: steps.generate.outputs.post_dir != '' && (github.event_name == 'schedule' || inputs.publish)
+        env:
+          INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
+        run: python instagram.py "${{ steps.generate.outputs.post_dir }}"
+
+      - name: Record as published
+        if: steps.generate.outputs.post_dir != '' && (github.event_name == 'schedule' || inputs.publish)
+        run: |
+          # Repart de la dernière version du journal (l'autre workflow a pu y écrire).
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            python run_daily.py record "${{ steps.generate.outputs.post_dir }}"
+            git add data/published.csv
+            git diff --cached --quiet && break
+            git commit -qm "Publié : ${{ steps.generate.outputs.post_dir }}" && git push -q && break
+            sleep 5
+          done

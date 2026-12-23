@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Publie un carrousel sur Instagram via l'API officielle (connexion unifiée).
+"""Publie un post sur Instagram via l'API officielle (connexion unifiée) :
+un carrousel (slide_*.jpg) ou un Reel (reel.mp4), selon le contenu du dossier.
 
     python3 instagram.py posts/2026-11-12             # publie
-    python3 instagram.py posts/2026-11-12 --dry-run   # affiche les URL, ne publie rien
+    python3 instagram.py posts/2026-11-12 --dry-run   # affiche ce qui serait publié
 
 Variables d'environnement :
     INSTAGRAM_TOKEN        jeton d'accès généré dans l'application Meta (secret)
@@ -10,13 +11,19 @@ Variables d'environnement :
     MEDIA_BASE_URL    adresse publique du dépôt, ex.
                       https://raw.githubusercontent.com/iamgiom/blockycovers/main
 
-Meta télécharge chaque image depuis son URL : elles doivent être en JPEG et
-accessibles publiquement au moment de la publication.
+    INSTAGRAM_MUSIC        mettre à 0 pour ne pas chercher de musique pour les Reels
+
+Carrousel : Meta télécharge chaque image depuis son URL (JPEG, dépôt public).
+Reel : la vidéo est envoyée directement à Meta (envoi « resumable »). On tente d'y
+attacher un morceau de l'album via l'API Audio d'Instagram ; si ce n'est pas
+possible, le Reel est publié sans musique.
 Doc : https://developers.facebook.com/docs/instagram-platform/content-publishing/
 """
 import argparse
 import glob
+import json
 import os
+import re
 import sys
 import time
 
@@ -61,7 +68,7 @@ def wait_public(urls, timeout=180):
         time.sleep(10)
 
 
-def wait_ready(container_id, token, timeout=120):
+def wait_ready(container_id, token, timeout=300):
     deadline = time.time() + timeout
     while True:
         status = _call("GET", container_id, token, fields="status_code").get("status_code")
@@ -108,6 +115,64 @@ def publish_carousel(urls, caption, token):
     return name, post["id"]
 
 
+def _norm(name):
+    name = re.sub(r"^the\s+", "", name.lower().strip())
+    return re.sub(r"[^a-z0-9]+", "", name)
+
+
+def find_music(user, token, artist, title):
+    """Cherche un morceau de l'album dans le catalogue de l'API Audio. Retourne
+    (audio_id, description) ou (None, raison). Ne lève jamais d'erreur."""
+    if os.environ.get("INSTAGRAM_MUSIC", "1") == "0":
+        return None, "désactivée"
+    try:
+        for query in (f"{artist} {title}", artist):
+            results = _call("GET", "ig_audio", token, audio_type="music", user_id=user,
+                            search_query=query).get("data", [])
+            for r in results:
+                if r.get("audio_id") and _norm(r.get("display_artist", "")) == _norm(artist):
+                    return r["audio_id"], f"{r.get('display_artist')} - {r.get('title')}"
+        return None, "aucun morceau de cet artiste dans le catalogue"
+    except InstagramError as e:
+        return None, str(e)
+
+
+def publish_reel(video, caption, token, artist="", title=""):
+    """Envoie la vidéo, attache la musique si possible, publie. Retourne
+    (compte, identifiant du post, musique utilisée ou raison de son absence)."""
+    user = find_account(token)
+    audio_id, music = find_music(user, token, artist, title) if artist else (None, "")
+    params = dict(media_type="REELS", upload_type="resumable", caption=caption,
+                  share_to_feed="true")
+    container = None
+    if audio_id:
+        try:
+            container = _call("POST", f"{user}/media", token, **params,
+                              audio_configuration=json.dumps(
+                                  {"audio_id": audio_id, "audio_volume": 100, "video_volume": 1}))
+        except InstagramError as e:
+            music = f"refusée à la création ({e})"
+    if container is None:
+        container = _call("POST", f"{user}/media", token, **params)
+        if audio_id:
+            audio_id = None
+    with open(video, "rb") as f:
+        data = f.read()
+    upload_url = container.get("uri") or \
+        f"https://rupload.facebook.com/ig-api-upload/{API.rstrip('/').split('/')[-1]}/{container['id']}"
+    r = requests.post(upload_url, data=data, timeout=300, headers={
+        "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(len(data))})
+    if r.status_code != 200:
+        raise InstagramError(f"Envoi de la vidéo refusé ({r.status_code}) : {r.text[:200]}")
+    wait_ready(container["id"], token)
+    post = _call("POST", f"{user}/media_publish", token, creation_id=container["id"])
+    try:
+        name = _call("GET", user, token, fields="username").get("username", user)
+    except InstagramError:
+        name = user
+    return name, post["id"], (music if audio_id else f"sans musique ({music})")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("post_dir", help="dossier du post, ex. posts/2026-11-12")
@@ -115,12 +180,34 @@ def main():
     a = p.parse_args()
 
     post_dir = os.path.abspath(a.post_dir)
-    slides = sorted(glob.glob(os.path.join(post_dir, "slide_*.jpg")))
-    if len(slides) < 2:
-        print(f"Aucun carrousel dans {a.post_dir}.")
-        return 1
     with open(os.path.join(post_dir, "caption.txt"), encoding="utf-8") as f:
         caption = f.read().strip()
+    video = os.path.join(post_dir, "reel.mp4")
+    if os.path.exists(video):
+        meta = {}
+        if os.path.exists(os.path.join(post_dir, "meta.json")):
+            with open(os.path.join(post_dir, "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        if a.dry_run:
+            print(f"Reel : {video}\n---\n{caption}")
+            return 0
+        token = os.environ.get("INSTAGRAM_TOKEN")
+        if not token:
+            print("Variable INSTAGRAM_TOKEN absente.")
+            return 1
+        try:
+            username, post_id, music = publish_reel(video, caption, token,
+                                                    meta.get("artist", ""), meta.get("title", ""))
+        except InstagramError as e:
+            print(f"ÉCHEC : {e}")
+            return 1
+        print(f"Reel publié sur @{username} (post {post_id}), musique : {music}.")
+        return 0
+
+    slides = sorted(glob.glob(os.path.join(post_dir, "slide_*.jpg")))
+    if len(slides) < 2:
+        print(f"Aucun carrousel ni Reel dans {a.post_dir}.")
+        return 1
 
     base = os.environ.get("MEDIA_BASE_URL", "").rstrip("/")
     if not base:

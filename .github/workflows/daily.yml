@@ -17,7 +17,7 @@ on:
 permissions:
   contents: write             # pour enregistrer posts/ et data/published.csv
 
-concurrency: daily-carousel
+concurrency: daily-carousel   # le Reel a son propre groupe : les deux ne s'annulent jamais
 
 jobs:
   build:
@@ -64,7 +64,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add posts
           git diff --cached --quiet || git commit -m "Slides : ${{ steps.generate.outputs.post_dir }}"
-          git push
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q && break; sleep 5; done
 
       - name: Publish to Instagram
         if: steps.generate.outputs.post_dir != '' && (github.event_name == 'schedule' || inputs.publish)
@@ -76,7 +76,12 @@ jobs:
       - name: Record as published
         if: steps.generate.outputs.post_dir != '' && (github.event_name == 'schedule' || inputs.publish)
         run: |
-          python run_daily.py record "${{ steps.generate.outputs.post_dir }}"
-          git add data/published.csv
-          git diff --cached --quiet || git commit -m "Publié : ${{ steps.generate.outputs.post_dir }}"
-          git push
+          # Repart de la dernière version du journal (l'autre workflow a pu y écrire).
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            python run_daily.py record "${{ steps.generate.outputs.post_dir }}"
+            git add data/published.csv
+            git diff --cached --quiet && break
+            git commit -qm "Publié : ${{ steps.generate.outputs.post_dir }}" && git push -q && break
+            sleep 5
+          done

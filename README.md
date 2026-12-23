@@ -6,13 +6,19 @@ de 4 images en 1080×1080, plein cadre et sans texte (pochette pixelisée en
 la date, une accroche, trois indices tirés de Discogs (genre, année, label) et
 5 hashtags. Le texte se modifie dans la fonction `caption` de `run_daily.py`.
 
+En plus, un **Reel** est publié chaque soir vers 19h07 sur un autre album : une
+vidéo verticale de 10 secondes où la pochette passe de 3 blocs à l'image nette
+(`reel.py`). Le script tente d'y attacher un morceau de l'album via l'API Audio
+d'Instagram ; si ce n'est pas possible, le Reel part sans musique.
+
 ## Les fichiers de données
 
 - `data/albums.csv` : les 5000 albums les plus collectionnés sur Discogs
   (« Most collected »), avec leur rang et leur nombre de collectionneurs.
   Reconstruit par le workflow **Build album list**.
-- `data/published.csv` : le journal des posts publiés (numéro, date, album).
-  Un album qui y figure n'est jamais retiré.
+- `data/published.csv` : le journal des posts publiés (numéro, date, format,
+  album). Un album qui y figure n'est jamais retiré, quel que soit le format.
+  Carrousels et Reels ont chacun leur propre numérotation.
 
 ## Le déroulé d'un post
 
@@ -25,6 +31,7 @@ la date, une accroche, trois indices tirés de Discogs (genre, année, label) et
 ## Les workflows (onglet Actions)
 
 - **Build album list** : à lancer à la main pour (re)construire la liste.
+- **Daily reel** : le Reel du soir, même fonctionnement que le carrousel.
 - **Daily carousel** : le post du jour, publié automatiquement chaque jour à
   15h15 (heure de Paris, été comme hiver ; GitHub peut prendre quelques minutes
   de retard). Un seul post par jour au maximum. En lancement manuel, il ne
