@@ -50,8 +50,18 @@ def pick_album(albums, published, rng=random):
     return candidates
 
 
-def caption(number, day):
-    return f"#{number:04d} · {day.strftime('%d.%m.%Y')}"
+HASHTAGS = "#guessthealbum #albumcover #vinyl #musicquiz #pixelart"
+
+
+def caption(number, day, genre="", year="", label=""):
+    """Légende : numéro et date, accroche, indices (du plus vague au plus précis), hashtags."""
+    lines = [f"#{number:04d} · {day.strftime('%d.%m.%Y')}",
+             "Guess the album cover 🎵 Swipe to unblur, answer on the last slide."]
+    hints = [("Genre", genre), ("Year", year if year not in ("", "0") else ""), ("Label", label)]
+    hints = [(name, value) for name, value in hints if value]
+    lines += [f"Hint {i} · {name}: {value}" for i, (name, value) in enumerate(hints, 1)]
+    lines.append(HASHTAGS)
+    return "\n".join(lines)
 
 
 def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
@@ -68,15 +78,16 @@ def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
     today = datetime.datetime.now(TZ).date()
     number = len(published) + 1
 
-    album, cover = None, None
+    album, cover, info = None, None, {}
     for candidate in candidates[:5]:                # pochette absente : on en tire un autre
         if image:
-            album, cover = candidate, image
+            album, cover, info = candidate, image, {"year": candidate.get("year", "")}
             break
         import discogs
         try:
-            url = discogs.master_cover_url(candidate["master_id"])
-            cover = discogs.download_image(url, os.path.join(tempfile.mkdtemp(), "cover.jpg"))
+            info = discogs.master_info(candidate["master_id"])
+            cover = discogs.download_image(info["image_url"],
+                                           os.path.join(tempfile.mkdtemp(), "cover.jpg"))
             album = candidate
             break
         except discogs.DiscogsError as e:
@@ -89,9 +100,12 @@ def prepare(image=None, albums_path=ALBUMS, skip_if_done=False):
     outdir = os.path.join(OUTPUT, f"{today.isoformat()}_{album['master_id']}")
     slides = pixel_carousel.build(cover, outdir)
     with open(os.path.join(outdir, "caption.txt"), "w", encoding="utf-8") as f:
-        f.write(caption(number, today) + "\n")
+        f.write(caption(number, today, info.get("genre", ""),
+                        info.get("year") or album.get("year", ""), info.get("label", "")) + "\n")
     meta = {"number": number, "date": today.isoformat(), "master_id": album["master_id"],
-            "artist": album["artist"], "title": album["title"], "year": album.get("year", "")}
+            "artist": album["artist"], "title": album["title"],
+            "year": info.get("year") or album.get("year", ""),
+            "genre": info.get("genre", ""), "label": info.get("label", "")}
     with open(os.path.join(outdir, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
 

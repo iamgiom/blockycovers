@@ -92,14 +92,28 @@ def top_masters(limit=5000, per_page=100, max_pages=100):
     return albums
 
 
-def master_cover_url(master_id):
-    """URL de la pochette principale d'un album (fiche « master »)."""
+def master_info(master_id):
+    """Pochette et indices d'un album (fiche « master ») :
+    {image_url, genre, year, label}. Le label vient de l'édition principale."""
     detail = _get(f"{API}/masters/{master_id}").json()
     images = detail.get("images") or []
     primary = [i for i in images if i.get("type") == "primary"] or images
     if not primary:
         raise DiscogsError(f"Pas de pochette pour le master {master_id}.")
-    return primary[0]["uri"]
+    label = ""
+    if detail.get("main_release"):
+        try:
+            release = _get(f"{API}/releases/{detail['main_release']}").json()
+            labels = release.get("labels") or []
+            if labels:
+                label = clean_artist(labels[0].get("name", ""))
+        except DiscogsError:
+            pass                            # le label n'est qu'un indice : on s'en passe
+    genres = detail.get("genres") or []
+    return {"image_url": primary[0]["uri"],
+            "genre": genres[0] if genres else "",
+            "year": str(detail.get("year") or ""),
+            "label": label}
 
 
 def download_image(url, dest):

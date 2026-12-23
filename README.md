@@ -2,8 +2,9 @@
 
 Publie chaque jour sur Instagram une pochette d'album à deviner : un carrousel
 de 4 images en 1080×1080, plein cadre et sans texte (pochette pixelisée en
-8, 16 puis 32 blocs, puis l'originale). La légende est le numéro du post et
-la date : `#0001 · 20.12.2026`.
+8, 16 puis 32 blocs, puis l'originale). La légende donne le numéro du post et
+la date, une accroche, trois indices tirés de Discogs (genre, année, label) et
+5 hashtags. Le texte se modifie dans la fonction `caption` de `run_daily.py`.
 
 ## Les fichiers de données
 
